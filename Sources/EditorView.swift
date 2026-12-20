@@ -16,11 +16,17 @@ struct EditorView: View {
                 Text("FairCopy").font(.headline).foregroundStyle(.secondary)
                 Spacer()
                 if model.running { ProgressView().controlSize(.small) }
+                if model.running {
+                    Text(model.status).font(.caption).foregroundStyle(.secondary)
+                    Button("Стоп") { model.stop() }.accessibilityLabel("Остановить генерацию")
+                }
                 Text(model.stats).font(.caption).foregroundStyle(.tertiary).monospacedDigit()
                 Button { model.onOpenSettings(.general) } label: { Image(systemName: "gearshape") }
                     .help("Настройки")
+                    .accessibilityLabel("Настройки")
                 Button { model.onClose() } label: { Image(systemName: "xmark") }
                     .help("Закрыть (esc)")
+                    .accessibilityLabel("Закрыть редактор")
                     .keyboardShortcut(.cancelAction)
             }
             .buttonStyle(.glass)
@@ -32,7 +38,10 @@ struct EditorView: View {
             }
             .pickerStyle(.segmented)
             .labelsHidden()
+            .accessibilityLabel("Режим редактирования")
 
+            ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
             if model.mode == .style {
                 StyleChips(styles: store.styles,
                            selection: Binding(get: { model.styleID }, set: { model.styleID = $0 ?? Style.customID }),
@@ -61,9 +70,8 @@ struct EditorView: View {
                 }
                 .buttonStyle(.plain)
                 if model.showOriginal {
-                    scrollIfTall(model.original, maxHeight: 160) {
-                        Text(model.original).foregroundStyle(.secondary).textSelection(.enabled)
-                    }
+                    Text(model.original).foregroundStyle(.secondary).textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
                 } else {
                     Text(model.original).lineLimit(1).foregroundStyle(.secondary)
                 }
@@ -73,6 +81,9 @@ struct EditorView: View {
                 HStack {
                     Text("Результат").font(.headline)
                     Spacer()
+                    if model.mode == .fix, !model.running, !model.editing, !model.result.isEmpty {
+                        Toggle("Правки", isOn: $model.showDiff).toggleStyle(.button).controlSize(.small)
+                    }
                     if !model.running, model.error == nil, !model.result.isEmpty {
                         Button {
                             model.editing ? model.finishEditing() : (model.editing = true)
@@ -90,19 +101,26 @@ struct EditorView: View {
             }
             .padding(12)
             .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.primary.opacity(0.06)))
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .frame(maxHeight: .infinity)
 
             HStack {
                 applyButton
                 Group {
                     Button { model.run() } label: { Image(systemName: "arrow.clockwise") }
                         .help("Ещё раз (⌘R)")
+                        .accessibilityLabel("Сгенерировать заново")
                         .keyboardShortcut("r", modifiers: .command)
                     Button {
                         NSPasteboard.general.clearContents()
                         NSPasteboard.general.setString(model.result, forType: .string)
-                    } label: { Image(systemName: "doc.on.doc") }
-                        .help("Скопировать")
-                        .disabled(model.result.isEmpty)
+                        model.copied = true
+                    } label: { Image(systemName: model.copied ? "checkmark" : "doc.on.doc") }
+                        .help(model.copied ? "Скопировано" : "Скопировать")
+                        .accessibilityLabel(model.copied ? "Скопировано" : "Скопировать результат")
+                        .disabled(model.running || !model.resultComplete || model.error != nil || model.result.isEmpty)
                 }
                 .buttonStyle(.glass)
                 .buttonBorderShape(.circle)
@@ -110,7 +128,9 @@ struct EditorView: View {
             }
         }
         .padding(18)
-        .frame(width: EditorPanel.width)
+        .frame(width: EditorPanel.width, height: model.maxResultHeight)
+        // свободное место окна — ручка: за него окно можно перетащить
+        .background { Color.clear.contentShape(Rectangle()).gesture(WindowDragGesture()) }
         // Liquid Glass: окно без рамки, форму и материал задаёт сам контент
         .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
         .shadow(color: .black.opacity(0.28), radius: 18, y: 8)
@@ -131,7 +151,7 @@ struct EditorView: View {
         .controlSize(.large)
         // на стекле обычная «синяя» кнопка серела, когда панель не в фокусе; glassProminent держит акцент
         .buttonStyle(.glassProminent)
-        .disabled(model.running || model.result.isEmpty)
+        .disabled(model.running || model.error != nil || model.result.isEmpty || !model.resultComplete)
         if model.editing {
             button.keyboardShortcut(.return, modifiers: .command)
         } else {
@@ -166,8 +186,7 @@ struct EditorView: View {
             }
         } else if model.result.isEmpty {
             HStack(spacing: 6) {
-                if model.running { ProgressView().controlSize(.mini) }
-                Text(model.running ? String(localized: "Думаю…") : "").foregroundStyle(.secondary)
+                Text(model.running ? "Ожидаю ответ модели…" : "Результата пока нет").foregroundStyle(.secondary)
             }
         } else if model.editing {
             TextEditor(text: $model.result)
@@ -175,11 +194,11 @@ struct EditorView: View {
                 .scrollContentBackground(.hidden)
                 .frame(height: editorHeight)
                 .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.accentColor.opacity(0.6)))
-        } else if !model.segments.isEmpty {
+        } else if model.showDiff, !model.segments.isEmpty {
             // в диффе есть и удалённый текст — он длиннее результата
-            scrollIfTall(model.result, extra: 1.2, maxHeight: model.maxResultHeight) { DiffFlowView(model: model) }
+            DiffFlowView(model: model)
         } else {
-            scrollIfTall(model.result, maxHeight: model.maxResultHeight) { Text(model.result).textSelection(.enabled) }
+            Text(model.result).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -229,7 +248,7 @@ struct EditorView: View {
         if !model.settings.explainEdits {
             return String(localized: "Правок: \(model.changeCount). Пояснения выключены в настройках")
         }
-        return String(localized: "Правок: \(model.changeCount). Наведи на правку — объясню, почему так")
+        return "Правок: \(model.changeCount). Нажми на правку или наведи — покажу пояснение"
     }
 }
 
@@ -301,10 +320,14 @@ struct DiffFlowView: View {
 
     private func change(_ seg: DiffSegment) -> some View {
         let hovered = model.hoverKey == seg.key
-        return HStack(spacing: 0) {
+        return Button { model.hoverKey = seg.key } label: { HStack(spacing: 0) {
             if !seg.removed.isEmpty { Text(seg.removed).strikethrough().foregroundColor(.red) }
             if !seg.added.isEmpty { Text(seg.added).underline().foregroundColor(.accentColor) }
         }
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Было: \(seg.removed). Стало: \(seg.added)")
+        .accessibilityHint(model.explanations[seg.key] ?? "Пояснение ещё не готово")
         .padding(.horizontal, 1)
         .background(RoundedRectangle(cornerRadius: 3).fill(Color.accentColor.opacity(hovered ? 0.22 : 0)))
         .contentShape(Rectangle())
@@ -318,6 +341,8 @@ struct DiffFlowView: View {
 /// Стили — стеклянные капсулы с переносом по строкам. Раньше была сетка 4×3 плиток по 44 pt:
 /// она занимала больше места, чем сам результат, а длинные названия ужимались.
 struct StyleChips: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @StateObject private var state = StylePickerState()
     let styles: [Style]
     @Binding var selection: String?
     let allowNone: Bool
@@ -327,7 +352,26 @@ struct StyleChips: View {
         GlassEffectContainer(spacing: 6) {
             FlowLayout(spacing: 6, lineSpacing: 6) {
                 if allowNone { chip(nil, "🚫", String(localized: "Без стиля")) }
-                ForEach(styles) { chip($0.id, $0.emoji, $0.name) }
+                ForEach(Array(styles.prefix(3))) { chip($0.id, $0.emoji, $0.name) }
+                if let selected = styles.dropFirst(3).first(where: { $0.id == selection }) {
+                    chip(selected.id, selected.emoji, selected.name)
+                }
+                Button("Все стили…") { state.open = true }
+                    .popover(isPresented: $state.open) {
+                        VStack(alignment: .leading) {
+                            TextField("Найти стиль", text: $state.search).textFieldStyle(.roundedBorder)
+                            ScrollView {
+                                LazyVStack(alignment: .leading) {
+                                    ForEach(styles.filter { state.search.isEmpty || $0.name.localizedCaseInsensitiveContains(state.search) }) { style in
+                                        Button { selection = style.id; state.open = false } label: {
+                                            Label(style.name, systemImage: selection == style.id ? "checkmark.circle.fill" : "circle")
+                                                .frame(maxWidth: .infinity, alignment: .leading).padding(6)
+                                        }.buttonStyle(.plain)
+                                    }
+                                }
+                            }
+                        }.padding().frame(width: 300, height: 300)
+                    }
                 chip(Style.customID, "✍️", String(localized: "Свой стиль"))
                 Button(action: onManage) { label(Text(Image(systemName: "slider.horizontal.3")), String(localized: "Стили…"), on: false) }
                     .buttonStyle(.plain)
@@ -342,7 +386,8 @@ struct StyleChips: View {
         return Button { selection = id } label: { label(Text(emoji), title, on: on) }
             .buttonStyle(.plain)
             .glassEffect(on ? .regular.tint(.accentColor).interactive() : .regular.interactive(), in: Capsule())
-            .animation(.snappy(duration: 0.2), value: on)
+            .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: on)
+            .accessibilityValue(on ? "Выбран" : "Не выбран")
     }
 
     private func label(_ icon: Text, _ title: String, on: Bool) -> some View {
@@ -351,9 +396,14 @@ struct StyleChips: View {
             Text(title).fontWeight(on ? .semibold : .regular)
         }
         .font(.callout)
-        .foregroundStyle(on ? Color.white : Color.primary)
+        .foregroundStyle(Color.primary)
         .padding(.horizontal, 11)
         .padding(.vertical, 6)
         .contentShape(Capsule())
     }
+}
+
+@MainActor private final class StylePickerState: ObservableObject {
+    @Published var open = false
+    @Published var search = ""
 }

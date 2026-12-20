@@ -205,6 +205,7 @@ final class VoiceStyleBuilder: ObservableObject {
             // описание должно быть полным списком; если модель оборвалась — пробуем ещё раз
             var description = ""
             for attempt in 0..<3 {
+                try Task.checkCancellation()
                 description = try await LLMClient.shared.complete(Self.analysisMessages(analysisSample),
                                                                   maxTokens: 1200, temperature: attempt == 0 ? 0.2 : 0.4)
                     .replacingOccurrences(of: "**", with: "")
@@ -217,6 +218,7 @@ final class VoiceStyleBuilder: ObservableObject {
             let picks = Self.spread(candidates.isEmpty ? all : candidates, count: 8)
             var examples: [Style.Example] = []
             for (i, original) in picks.enumerated() {
+                try Task.checkCancellation()
                 progress = String(localized: "Готовлю примеры речи: \(i + 1) из \(picks.count)…")
                 let neutral = try await LLMClient.shared.complete(Self.neutralizeMessages(original), maxTokens: 400)
                 if !neutral.isEmpty, neutral != original {

@@ -25,6 +25,11 @@ final class EditorModel: ObservableObject {
         }
     }
     @Published var running = false
+    @Published var resultComplete = false
+    @Published var status = ""
+    @Published var showDiff = true
+    @Published var copied = false
+    private var previousResult = ""
     @Published var error: String?
     @Published var showOriginal = false
     @Published var stats = ""
@@ -48,6 +53,7 @@ final class EditorModel: ObservableObject {
     private var task: Task<Void, Never>?
     private var explainTask: Task<Void, Never>?
     private var suppressRun = false
+    private var requestID = UUID()
 
     var currentStyle: Style? {
         styleID == Style.customID ? Style.adHoc(customStyle) : styles.style(id: styleID)
@@ -62,6 +68,7 @@ final class EditorModel: ObservableObject {
         original = text
         self.appID = appID
         showOriginal = false
+        result = ""; resultComplete = false; previousResult = ""
         let pref = appID.flatMap { settings.rememberPerApp ? settings.appPrefs[$0] : nil }
         mode = pref?.editMode ?? .fix
         if let id = pref?.styleID { styleID = id }
@@ -83,8 +90,12 @@ final class EditorModel: ObservableObject {
     private func autoRun() { if !suppressRun { run() } }
 
     func run() {
+        requestID = UUID()
+        let id = requestID
         task?.cancel(); explainTask?.cancel()
-        result = ""; error = nil; stats = ""; running = true; editing = false
+        previousResult = resultComplete ? result : previousResult
+        error = nil; stats = ""; running = true; editing = false; copied = false
+        status = "Подключаюсь к модели…"
         segments = []; explanations = [:]; explaining = false; hoverKey = nil
         suppressRun = true; validateStyles(); suppressRun = false
 
@@ -95,10 +106,18 @@ final class EditorModel: ObservableObject {
         task = Task { [weak self] in
             do {
                 let out = try await LLMClient.shared.complete(msgs) { text in
-                    Task { @MainActor in self?.result = text }
+                    Task { @MainActor in
+                        guard let self, self.requestID == id else { return }
+                        self.result = text
+                        self.resultComplete = false
+                        self.status = "Редактирую…"
+                    }
                 }
                 guard let self, !Task.isCancelled else { return }
                 self.result = out
+                self.resultComplete = true
+                self.previousResult = out
+                self.status = "Готово"
                 self.stats = String(format: String(localized: "%.1f с"), Date().timeIntervalSince(started))
                 self.running = false
                 self.refreshDiff()
@@ -109,6 +128,7 @@ final class EditorModel: ObservableObject {
                 if (error as? URLError)?.code == .cancelled { return }
                 self.error = error.localizedDescription
                 self.running = false
+                self.status = "Не удалось завершить"
             }
         }
     }
@@ -159,7 +179,16 @@ final class EditorModel: ObservableObject {
     }
 
     func cancel() {
+        requestID = UUID()
         task?.cancel(); explainTask?.cancel()
         running = false; explaining = false; editing = false
+    }
+
+    func stop() {
+        cancel()
+        result = previousResult
+        resultComplete = !result.isEmpty
+        error = nil; status = "Остановлено"
+        refreshDiff()
     }
 }

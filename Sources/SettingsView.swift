@@ -244,12 +244,16 @@ private struct StylesTab: View {
                 Divider()
                 HStack(spacing: 2) {
                     Button { settings.selectedStyleID = store.add().id } label: { Image(systemName: "plus") }
+                        .accessibilityLabel("Новый стиль")
                         .help("Новый стиль")
                     Button { deleteSelected() } label: { Image(systemName: "minus") }
+                        .accessibilityLabel("Удалить выбранный стиль")
                         .help("Удалить стиль").disabled(settings.selectedStyleID == nil)
                     Button { move(-1) } label: { Image(systemName: "chevron.up") }
+                        .accessibilityLabel("Переместить стиль выше")
                         .help("Выше").disabled(settings.selectedStyleID == nil)
                     Button { move(1) } label: { Image(systemName: "chevron.down") }
+                        .accessibilityLabel("Переместить стиль ниже")
                         .help("Ниже").disabled(settings.selectedStyleID == nil)
                     Spacer()
                     Menu {
@@ -261,6 +265,11 @@ private struct StylesTab: View {
                 }
                 .buttonStyle(.borderless)
                 .padding(6)
+                if let deleted = st.deleted {
+                    Button("Вернуть «\(deleted.name)»") {
+                        store.add(deleted); settings.selectedStyleID = deleted.id; st.deleted = nil
+                    }.padding(6)
+                }
             }
             .frame(width: 230)
 
@@ -295,6 +304,7 @@ private struct StylesTab: View {
 
     private func deleteSelected() {
         guard let id = settings.selectedStyleID, let i = store.styles.firstIndex(where: { $0.id == id }) else { return }
+        st.deleted = store.styles[i]
         store.delete(id: id)
         settings.selectedStyleID = store.styles.isEmpty ? nil : store.styles[min(i, store.styles.count - 1)].id
     }
@@ -317,6 +327,7 @@ private struct StyleDetail: View {
             VStack(alignment: .leading, spacing: 14) {
                 HStack(spacing: 8) {
                     TextField("", text: $style.emoji)
+                        .accessibilityLabel("Эмодзи стиля")
                         .frame(width: 44).multilineTextAlignment(.center).font(.title2)
                     TextField("Название", text: $style.name).font(.title3)
                 }
@@ -333,6 +344,7 @@ private struct StyleDetail: View {
                     Text("Опиши, как переписывать текст. Чем конкретнее — тем точнее.")
                         .font(.caption).foregroundStyle(.secondary)
                     TextEditor(text: $style.prompt)
+                        .accessibilityLabel("Инструкция для модели")
                         .font(.body)
                         .frame(height: 130)
                         .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.secondary.opacity(0.3)))
@@ -350,9 +362,11 @@ private struct StyleDetail: View {
                             }
                             .textFieldStyle(.roundedBorder)
                             Button {
+                                st.deletedExample = ex
                                 style.examples.removeAll { $0.id == ex.id }
                             } label: { Image(systemName: "trash") }
                                 .buttonStyle(.borderless)
+                                .accessibilityLabel("Удалить пример")
                         }
                         .padding(8)
                         .background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(0.04)))
@@ -360,14 +374,19 @@ private struct StyleDetail: View {
                     Button { style.examples.append(.init(input: "", output: "")) } label: {
                         Label("Добавить пример", systemImage: "plus")
                     }
+                    if let example = st.deletedExample {
+                        Button("Вернуть удалённый пример") { style.examples.append(example); st.deletedExample = nil }
+                    }
                 }
 
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Проверка").font(.headline)
                     HStack {
                         TextField("Текст для проверки", text: $st.sample).textFieldStyle(.roundedBorder)
-                        Button(st.testing ? "…" : String(localized: "Проверить")) { test() }.disabled(st.testing || st.sample.isEmpty)
+                        if st.testing { ProgressView().controlSize(.small) }
+                        Button(st.testing ? "Проверяю…" : "Проверить") { test() }.disabled(st.testing || st.sample.isEmpty)
                     }
+                    if let error = st.error { Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.red) }
                     if !st.result.isEmpty {
                         Text(st.result)
                             .textSelection(.enabled)
@@ -384,17 +403,19 @@ private struct StyleDetail: View {
     private func test() {
         st.testing = true
         st.result = ""
+        st.error = nil
         let msgs = Prompts.messages(mode: .style, style: style, language: "", text: st.sample,
                                     dictionary: AppSettings.shared.dictionary)
         Task {
             do { st.result = try await LLMClient.shared.complete(msgs) }
-            catch { st.result = String(localized: "Ошибка: \(error.localizedDescription)") }
+            catch { st.error = error.localizedDescription }
             st.testing = false
         }
     }
 }
 
 private struct VoiceStyleSheet: View {
+    @StateObject private var operation = VoiceOperation()
     @StateObject private var builder = VoiceStyleBuilder()
     @Environment(\.dismiss) private var dismiss
     var onCreate: (Style) -> Void
@@ -416,6 +437,7 @@ private struct VoiceStyleSheet: View {
                 Text("Каждое сообщение — с новой строки. Лучше 50–300 сообщений из разных переписок.")
                     .font(.caption).foregroundStyle(.secondary)
                 TextEditor(text: $builder.pastedText)
+                    .accessibilityLabel("Сообщения для создания стиля")
                     .font(.body)
                     .frame(minHeight: 180)
                     .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.secondary.opacity(0.3)))
@@ -447,10 +469,10 @@ private struct VoiceStyleSheet: View {
 
             HStack {
                 Spacer()
-                Button("Отмена") { dismiss() }.keyboardShortcut(.cancelAction).disabled(builder.building)
+                Button("Отмена") { operation.task?.cancel(); dismiss() }.keyboardShortcut(.cancelAction)
                 Button("Создать стиль") {
-                    Task {
-                        if let style = await builder.build() {
+                    operation.task = Task {
+                        if let style = await builder.build(), !Task.isCancelled {
                             onCreate(style)
                             dismiss()
                         }
@@ -463,6 +485,7 @@ private struct VoiceStyleSheet: View {
         }
         .padding(20)
         .frame(width: 560, height: 520)
+        .onDisappear { operation.task?.cancel() }
     }
 
     private func pickFile() {
@@ -473,6 +496,10 @@ private struct VoiceStyleSheet: View {
         panel.message = String(localized: "Выбери папку экспорта Telegram (ChatExport_…) или result.json")
         if panel.runModal() == .OK, let url = panel.url { builder.importExport(from: url) }
     }
+}
+
+@MainActor private final class VoiceOperation: ObservableObject {
+    var task: Task<Void, Never>?
 }
 
 // MARK: - Приложения
@@ -515,31 +542,35 @@ private struct AppRow: View {
     var onDelete: () -> Void
 
     var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
         HStack(spacing: 10) {
             Image(nsImage: icon).resizable().frame(width: 28, height: 28)
-            Text(pref.name).frame(width: 140, alignment: .leading).lineLimit(1)
-            Picker("", selection: $pref.mode) {
+            Text(pref.name).frame(maxWidth: .infinity, alignment: .leading).lineLimit(2)
+            Button(action: onDelete) { Image(systemName: "trash") }.buttonStyle(.borderless).help("Забыть")
+                .accessibilityLabel("Забыть настройки \(pref.name)")
+        }
+            Picker("Режим", selection: $pref.mode) {
                 ForEach(EditMode.allCases) { Text($0.title).tag($0.rawValue) }
             }
-            .labelsHidden().frame(width: 140)
             switch pref.editMode {
             case .style:
-                Picker("", selection: $pref.styleID) {
+                Picker("Стиль", selection: $pref.styleID) {
+                    Text("По умолчанию").tag(Optional<String>.none)
                     ForEach(styles) { Text("\($0.emoji) \($0.name)").tag(Optional($0.id)) }
                 }
-                .labelsHidden()
             case .translate:
-                Picker("", selection: Binding(get: { pref.language ?? "English" }, set: { pref.language = $0 })) {
+                Picker("Язык", selection: Binding(get: { pref.language ?? "English" }, set: { pref.language = $0 })) {
                     ForEach(Prompts.languages, id: \.self) { Text($0).tag($0) }
                 }
-                .labelsHidden()
+                Picker("Стиль перевода", selection: $pref.translateStyleID) {
+                    Text("Без стиля").tag(Optional<String>.none)
+                    ForEach(styles) { Text("\($0.emoji) \($0.name)").tag(Optional($0.id)) }
+                }
             case .fix:
                 Text("только ошибки").foregroundStyle(.secondary)
             }
-            Spacer()
-            Button(action: onDelete) { Image(systemName: "trash") }.buttonStyle(.borderless).help("Забыть")
         }
-        .padding(.vertical, 2)
+        .padding(.vertical, 8)
     }
 
     private var icon: NSImage {
@@ -561,6 +592,7 @@ private struct DictionaryTab: View {
             Text("Имена, ники, названия и термины, которые написаны правильно и не должны «исправляться». По одному на строку. Склонять их модель может — менять написание нет.")
                 .font(.caption).foregroundStyle(.secondary)
             TextEditor(text: $settings.dictionaryText)
+                .accessibilityLabel("Личный словарь, по одному слову на строку")
                 .font(.body.monospaced())
                 .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.secondary.opacity(0.3)))
             Text("Слов: \(settings.dictionary.count)").font(.caption).foregroundStyle(.secondary)
@@ -589,10 +621,13 @@ private struct DictionaryTab: View {
 }
 
 @MainActor private final class StylesTabState: ObservableObject {
+    @Published var deleted: Style?
     @Published var confirmRestore = false
 }
 
 @MainActor private final class StyleTestState: ObservableObject {
+    @Published var error: String?
+    @Published var deletedExample: Style.Example?
     @Published var sample = "ну короче я щас не смогу подойти давай попозже созвонимся"
     @Published var result = ""
     @Published var testing = false

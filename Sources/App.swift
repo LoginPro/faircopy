@@ -210,7 +210,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc func openEditor() {
         targetApp = NSWorkspace.shared.frontmostApplication
         let mouse = NSEvent.mouseLocation
-        // окно — у строки с текстом, а не у мыши: хоткей жмут с клавиатуры, мышь может быть где угодно
+        // окно — по центру экрана, где строка с текстом (или мышь, если поле не нашлось)
         let place = TextBridge.focusedTextRect() ?? NSRect(origin: mouse, size: .zero)
         Task {
             guard let text = await grab() else { return }
@@ -225,6 +225,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         Task {
             guard let text = await grab() else { return }
             setIcon(busy: true)
+            let target = TextBridge.replacementTarget(for: text)
             defer { setIcon(busy: false) }
             do {
                 // берём стиль, запомненный для этого приложения (перевод без окна не делаем — это сюрприз)
@@ -234,7 +235,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                                             text: text, dictionary: settings.dictionary)
                 let fixed = try await LLMClient.shared.complete(msgs)
                 guard !fixed.isEmpty else { NSSound.beep(); return }
-                await TextBridge.paste(fixed, into: app)
+                if let target, TextBridge.replace(fixed, at: target) { return }
+                // Если поле изменилось или AX не поддерживает замену, сохраняем ответ в панели.
+                targetApp = app
+                model.start(text: text, appID: app?.bundleIdentifier)
+                model.cancel()
+                model.result = fixed
+                model.resultComplete = true
+                model.refreshDiff()
+                panel.show(at: NSRect(origin: NSEvent.mouseLocation, size: .zero))
             } catch {
                 NSSound.beep()
                 notify(error.localizedDescription)
