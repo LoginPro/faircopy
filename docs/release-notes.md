@@ -1,43 +1,33 @@
-<p align="center">
-  <img src="https://raw.githubusercontent.com/LoginPro/faircopy/main/Branding/logo.png" width="360" alt="FairCopy">
-</p>
+## FairCopy 1.1.0 для macOS
 
-**A private, offline AI editor for any text field on your Mac.** Select text, press <kbd>⌃⌥R</kbd>, get a clean copy — typos and punctuation fixed, your casual tone, slang and emoji untouched. Runs entirely on your Mac through LM Studio.
+**Apple Intelligence теперь выбирается по умолчанию**, если системная модель доступна на Mac. Для неё не нужны LM Studio, отдельная загрузка модели или API-токен. В меню «Модель» можно переключиться на LM Studio или настроенный домашний ПК. FairCopy запомнит выбор.
 
-<p align="center">
-  <img src="https://raw.githubusercontent.com/LoginPro/faircopy/main/docs/editor.png" width="460" alt="FairCopy editor">
-</p>
+Поддержка русского языка у системной модели ограничена. Она может менять разговорные выражения. Если важен авторский стиль, проверьте результат перед вставкой.
 
-### 🛠 What's new in 1.0.1
+### Что изменилось
 
-- **Fixed empty results with reasoning models.** Some models (e.g. Gemma 4 26B-A4B) ignored the "don't think" switch and spent the whole answer on hidden reasoning, so the editor came back empty. FairCopy now also sends `reasoning_effort: none` — with Gemma 4 26B-A4B a fix takes ~2 s instead of ~15 s.
-- If a model still answers with reasoning only, FairCopy shows a clear error instead of an empty window.
+- **Быстрая замена** проверяет исходное поле, текст и выделение. Если они изменились или приложение не поддерживает прямую замену, FairCopy показывает результат в редакторе. После вставки редактор сохраняет то, что вы успели скопировать.
+- **Редактор** открывается по центру экрана. Окно можно перетащить, а длинный текст прокручивается отдельно от кнопок. Кнопка «Стоп» возвращает предыдущий готовый результат, если он есть.
+- **Правки** можно скрыть. Для пояснения нажмите на выделенное изменение или наведите на него курсор.
+- **Стили** можно искать по названию. В настройках можно вернуть последний удалённый стиль или пример, отменить создание «Моего стиля» и выбрать стиль перевода для каждого приложения.
+- **Доступность.** Добавлены подписи для VoiceOver и поддержка уменьшения движения при выборе стиля.
 
-### ✨ What's inside
+### Установка
 
-- **Fix** — spelling, punctuation, run-on sentences. Never makes your text formal.
-- **Restyle** — Short, Friendly, Formal, No Fillers, Corporate, Viking and more, or describe your own.
-- **Translate** into 10 languages, optionally with a style on top.
-- **Edits you can read** — hover any highlighted edit to see the rule.
-- **My Voice** — a style built from your own Telegram messages that writes like *you*.
-- **Per-app memory**, **personal dictionary**, **style editor**, **model warm-up / unload** from the menu bar.
-- Liquid Glass UI in English and Russian.
+На Mac с Apple Silicon и macOS 26 или новее откройте **FairCopy-1.1.0.dmg** и перетащите FairCopy в «Программы». Приложение подписано локальным сертификатом и не прошло нотариальную проверку Apple. Если macOS блокирует первый запуск, в «Системных настройках» откройте «Конфиденциальность и безопасность» и нажмите «Всё равно открыть».
 
-### 📦 Install
+Разрешите FairCopy доступ в разделе «Универсальный доступ». Выделите текст и нажмите **⌃⌥R**. Если Apple Intelligence недоступна, настройте [LM Studio](https://lmstudio.ai) с локальной моделью.
 
-1. Download the **.dmg** below, open it and drag **FairCopy** to **Applications**.
-2. **First launch.** FairCopy isn't notarized by Apple, so macOS will block it once. Open it, then go to **System Settings → Privacy & Security** and click **Open Anyway**.
-3. **Accessibility.** Enable FairCopy in **System Settings → Privacy & Security → Accessibility** — it reads the selected text and pastes the result back.
-4. **Model.** Install [LM Studio](https://lmstudio.ai) and download a model — Gemma 4 12B is the default:
-   ```bash
-   ~/.lmstudio/bin/lms get https://huggingface.co/mlx-community/gemma-4-12B-it-qat-OptiQ-4bit
-   ```
-   FairCopy starts the LM Studio server by itself. If your server requires a token, add it in the FairCopy menu → *LM Studio Token…*
+---
 
-### 💻 Requirements
+## FairCopy 1.1.0 for macOS
 
-macOS 26 or later · Apple Silicon · ~9 GB free memory for the model (16 GB RAM or more recommended)
+**Apple Intelligence is now the default when available.** The on-device model works without LM Studio or an API token. The Model menu remembers your choice of Apple Intelligence, LM Studio or a configured home PC. Russian support is limited and the system model may rephrase slang.
 
-<p align="center">
-  <img src="https://raw.githubusercontent.com/LoginPro/faircopy/main/docs/install.png" width="460" alt="Installer window">
-</p>
+- Quick Fix checks the original field, text and selection before replacing text. If direct replacement is unavailable or the selection changed, the result opens in the editor. Pasting preserves newer clipboard content.
+- The editor opens centered, supports dragging and keeps actions visible while scrolling. Stop restores the previous completed result when available.
+- Toggle edit highlights, then click or hover over a change for an explanation.
+- Search styles, restore the last deleted style or example, cancel My Voice creation and set a translation style per app.
+- New VoiceOver labels and Reduce Motion support in the style picker.
+
+**Installation** requires Apple Silicon and macOS 26 or later. Open **FairCopy-1.1.0.dmg** and drag FairCopy to Applications. This build is locally signed and has not been notarized by Apple. If macOS blocks launch, choose **Open Anyway** in System Settings → Privacy & Security. Enable FairCopy under Accessibility, select text and press **⌃⌥R**. If Apple Intelligence is unavailable, configure [LM Studio](https://lmstudio.ai) with a local model.
