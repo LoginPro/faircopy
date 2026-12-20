@@ -65,24 +65,62 @@ private struct GeneralTab: View {
             }
 
             Section("Модель") {
-                Picker("Модель LM Studio", selection: $st.currentModel) {
-                    if st.models.isEmpty { Text(st.currentModel.isEmpty ? String(localized: "Авто") : st.currentModel).tag(st.currentModel) }
-                    ForEach(st.models, id: \.self) { Text($0).tag($0) }
-                }
-                .onChange(of: st.currentModel) { _, new in if !new.isEmpty { LLMClient.shared.model = new } }
-                Picker("Выгружать из памяти после простоя", selection: $settings.ttl) {
-                    ForEach(AppSettings.ttlOptions, id: \.0) { Text($0.1).tag($0.0) }
+                Picker("Модель", selection: Binding(get: { st.engine }, set: { engine in
+                    LLMClient.shared.engine = engine
+                    Task {
+                        await loadModels()
+                        if settings.prewarm { await LLMClient.shared.prewarm() }
+                    }
+                })) {
+                    if AppleModel.available && ProcessInfo.processInfo.environment["AIEDITOR_URL"] == nil {
+                        Text("Apple Intelligence").tag(LLMClient.Engine.apple)
+                    }
+                    Text("LM Studio · Mac").tag(LLMClient.Engine.local)
+                    Text("Домашний ПК · RTX 5070 Ti").tag(LLMClient.Engine.home)
                 }
                 Toggle("Прогревать модель при запуске и после сна", isOn: $settings.prewarm)
-                HStack {
-                    Text("Первая правка без прогрева ждёт 10–12 с, пока загружаются 9 ГБ весов.")
+                if st.engine == .apple {
+                    Text("Встроенная модель работает на этом Mac. Поддержка русского языка ограничена.")
                         .font(.caption).foregroundStyle(.secondary)
-                    Spacer()
-                    Button(st.warming ? String(localized: "Прогреваю…") : String(localized: "Прогреть сейчас")) {
-                        st.warming = true
-                        Task { await LLMClient.shared.prewarm(); st.warming = false }
+                } else {
+                    Text(LLMClient.shared.baseURL.absoluteString).font(.caption).textSelection(.enabled)
+                    if st.engine == .home {
+                        Text("Нужен запущенный SSH-туннель переводчика и доступ к домашней сети. Токен Mac не передаётся на ПК.")
+                            .font(.caption).foregroundStyle(.secondary)
                     }
-                    .disabled(st.warming)
+                    if ProcessInfo.processInfo.environment["AIEDITOR_URL"] != nil {
+                        Text("Адрес переопределён переменной AIEDITOR_URL.").font(.caption).foregroundStyle(.orange)
+                    }
+                    if st.loading { ProgressView("Загружаю список моделей…") }
+                    if let error = st.modelError {
+                        Text(error).foregroundStyle(.red)
+                        Button("Повторить подключение") { Task { await loadModels() } }
+                    }
+                    if let message = st.warmMessage { Text(message).font(.caption).foregroundStyle(.secondary) }
+                    Picker("Модель LM Studio", selection: Binding(get: { st.currentModel }, set: {
+                        st.currentModel = $0
+                        LLMClient.shared.model = $0
+                    })) {
+                        if st.models.isEmpty { Text(st.currentModel.isEmpty ? String(localized: "Авто") : st.currentModel).tag(st.currentModel) }
+                        ForEach(st.models, id: \.self) { Text($0).tag($0) }
+                    }
+                    Picker("Выгружать из памяти после простоя", selection: $settings.ttl) {
+                        ForEach(AppSettings.ttlOptions, id: \.0) { Text($0.1).tag($0.0) }
+                    }
+                    HStack {
+                        Text("Первая правка без прогрева ждёт 10–12 с, пока загружаются 9 ГБ весов.")
+                            .font(.caption).foregroundStyle(.secondary)
+                        Spacer()
+                        Button(st.warming ? String(localized: "Прогреваю…") : String(localized: "Прогреть сейчас")) {
+                            st.warming = true
+                            Task {
+                                await LLMClient.shared.prewarm()
+                                st.warming = false
+                                st.warmMessage = (try? await LLMClient.shared.listModels()) != nil ? "Сервер отвечает, запрос прогрева отправлен" : "Сервер не отвечает. Проверь подключение."
+                            }
+                        }
+                        .disabled(st.warming)
+                    }
                 }
             }
 
@@ -108,11 +146,36 @@ private struct GeneralTab: View {
             }
         }
         .formStyle(.grouped)
+        .onReceive(NotificationCenter.default.publisher(for: .fairCopyModelChanged)) { _ in
+            Task { await loadModels() }
+        }
         .task {
-            st.models = (try? await LLMClient.shared.listModels()) ?? []
-            if let m = try? await LLMClient.shared.resolveModel() { st.currentModel = m }
+            await loadModels()
             st.trusted = TextBridge.isTrusted(prompt: false)
         }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            st.trusted = TextBridge.isTrusted(prompt: false)
+        }
+    }
+
+    private func loadModels() async {
+        let client = LLMClient.shared
+        st.engine = client.engine
+        st.currentModel = client.model ?? ""
+        st.models = []; st.warmMessage = nil; st.modelError = nil
+        st.loading = false
+        guard st.engine != .apple else { return }
+        let endpoint = client.baseURL
+        st.loading = true; st.modelError = nil
+        defer { if st.engine != .apple, endpoint == LLMClient.shared.baseURL { st.loading = false } }
+        do {
+            let models = try await LLMClient.shared.listModels()
+            guard st.engine != .apple, endpoint == LLMClient.shared.baseURL else { return }
+            st.models = models
+            let model = try await LLMClient.shared.resolveModel()
+            guard st.engine != .apple, endpoint == LLMClient.shared.baseURL else { return }
+            st.currentModel = model
+        } catch { if st.engine != .apple, endpoint == LLMClient.shared.baseURL { st.modelError = error.localizedDescription } }
     }
 }
 
@@ -509,6 +572,10 @@ private struct DictionaryTab: View {
 // MARK: - локальное состояние вью (вместо @State, см. комментарий в GeneralTab)
 
 @MainActor private final class GeneralState: ObservableObject {
+    @Published var engine = LLMClient.shared.engine
+    @Published var loading = false
+    @Published var modelError: String?
+    @Published var warmMessage: String?
     @Published var models: [String] = []
     @Published var currentModel = LLMClient.shared.model ?? ""
     @Published var loginItem = SMAppService.mainApp.status == .enabled
@@ -529,4 +596,8 @@ private struct DictionaryTab: View {
     @Published var sample = "ну короче я щас не смогу подойти давай попозже созвонимся"
     @Published var result = ""
     @Published var testing = false
+}
+
+extension Notification.Name {
+    static let fairCopyModelChanged = Notification.Name("FairCopyModelChanged")
 }

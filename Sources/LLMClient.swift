@@ -6,6 +6,7 @@ struct ChatMessage: Encodable {
 }
 
 enum LLMError: LocalizedError {
+    case emptyAppleResponse
     case serverUnavailable
     case unauthorized
     case noModel
@@ -14,7 +15,8 @@ enum LLMError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .serverUnavailable: String(localized: "Сервер модели не отвечает (LM Studio, 127.0.0.1:1234)")
+        case .emptyAppleResponse: "Apple Intelligence вернула пустой ответ. Попробуй другую модель."
+        case .serverUnavailable: "Сервер модели не отвечает: \(LLMClient.shared.baseURL.absoluteString). Для домашнего ПК проверь подключение SSH-туннеля и доступ к домашней сети."
         case .unauthorized: String(localized: "LM Studio требует API-токен: меню редактора → «Токен LM Studio…»")
         case .noModel: String(localized: "Нет загруженных моделей в LM Studio")
         case .onlyReasoning: String(localized: "Модель потратила весь ответ на рассуждения и не выдала текст. Выберите другую модель или отключите у неё «Thinking» в LM Studio.")
@@ -29,17 +31,41 @@ final class LLMClient: @unchecked Sendable {
     static let shared = LLMClient()
 
     static let lmStudioURL = "http://127.0.0.1:1234/v1"
+    static let homePCURL = "http://127.0.0.1:1235/v1"
+    enum Engine: String { case apple, local, home }
+
+    var engine: Engine {
+        get {
+            if useHomePC { return .home }
+            // Старый идентификатор LM Studio сохраняем для возврата к серверу.
+            if ProcessInfo.processInfo.environment["AIEDITOR_URL"] == nil,
+               (isLMStudio || UserDefaults.standard.bool(forKey: "preferApple")),
+               UserDefaults.standard.object(forKey: "preferApple") as? Bool != false,
+               AppleModel.available { return .apple }
+            return .local
+        }
+        set {
+            useHomePC = newValue == .home
+            UserDefaults.standard.set(newValue == .apple, forKey: "preferApple")
+        }
+    }
+
+    private(set) var useHomePC: Bool {
+        get { UserDefaults.standard.bool(forKey: "useHomePC") }
+        set { UserDefaults.standard.set(newValue, forKey: "useHomePC") }
+    }
+    var tokenAccount: String { useHomePC ? "lmstudio-home-pc-token" : "lmstudio-token" }
     /// Можно указать другой OpenAI-совместимый сервер (например, mlx_lm.server):
     /// `defaults write local.aieditor baseURL http://127.0.0.1:8080/v1` или env AIEDITOR_URL.
     var baseURL: URL {
         let env = ProcessInfo.processInfo.environment["AIEDITOR_URL"]
-        return URL(string: env ?? UserDefaults.standard.string(forKey: "baseURL") ?? Self.lmStudioURL)!
+        return URL(string: env ?? (useHomePC ? Self.homePCURL : UserDefaults.standard.string(forKey: "baseURL")) ?? Self.lmStudioURL) ?? URL(string: Self.lmStudioURL)!
     }
     var isLMStudio: Bool { baseURL.absoluteString == Self.lmStudioURL }
 
     var token: String? {
-        get { ProcessInfo.processInfo.environment["LM_API_TOKEN"] ?? Keychain.read("lmstudio-token") }
-        set { Keychain.write("lmstudio-token", newValue) }
+        get { ProcessInfo.processInfo.environment["LM_API_TOKEN"] ?? Keychain.read(tokenAccount) }
+        set { Keychain.write(tokenAccount, newValue) }
     }
 
     private func request(_ path: String) -> URLRequest {
@@ -53,8 +79,8 @@ final class LLMClient: @unchecked Sendable {
     static let preferredModels = ["gemma-4-12b", "qwen3.5-9b"]
 
     var model: String? {
-        get { UserDefaults.standard.string(forKey: "model") }
-        set { UserDefaults.standard.set(newValue, forKey: "model") }
+        get { UserDefaults.standard.string(forKey: useHomePC ? "homePCModel" : "model") }
+        set { UserDefaults.standard.set(newValue, forKey: useHomePC ? "homePCModel" : "model") }
     }
 
     func listModels() async throws -> [String] {
@@ -99,6 +125,9 @@ final class LLMClient: @unchecked Sendable {
     @discardableResult
     func complete(_ messages: [ChatMessage], maxTokens: Int? = nil, temperature: Double = 0.2,
                   onText: @escaping @Sendable (String) -> Void = { _ in }) async throws -> String {
+        if engine == .apple {
+            return try await AppleModel.complete(messages, maxTokens: maxTokens, temperature: temperature, onText: onText)
+        }
         try await ensureServer()
         let modelID = try await resolveModel()
 
@@ -170,6 +199,7 @@ extension LLMClient {
 
     /// Что сейчас лежит в памяти LM Studio (`lms ps --json`; CLI ходит в LM Studio без API-токена).
     func loadedModels() async -> [LoadedModel]? {
+        guard engine != .apple, isLMStudio else { return nil }
         guard let out = await runLMS(["ps", "--json"]),
               let list = try? JSONDecoder().decode([LoadedModel].self, from: Data(out.utf8)) else { return nil }
         return list
@@ -177,6 +207,7 @@ extension LLMClient {
 
     /// «Охлаждение»: выгружаем нашу модель из памяти (≈9 ГБ), чужие модели не трогаем.
     func unload() async {
+        guard engine != .apple, isLMStudio else { return }
         let ours = (try? await resolveModel()) ?? model
         for m in await loadedModels() ?? [] where ours == nil || m.identifier == ours {
             _ = await runLMS(["unload", m.identifier])
@@ -203,6 +234,7 @@ extension LLMClient {
     /// 10–12 с, пока LM Studio поднимает 9 ГБ весов. Шлём тот же промпт исправления —
     /// заодно в кэше оказывается его начало, общее для всех запросов.
     func prewarm() async {
+        if engine == .apple { AppleModel.prewarm(); return }
         _ = try? await complete(Prompts.messages(mode: .fix, style: nil, language: "", text: "ок"), maxTokens: 1)
     }
 }

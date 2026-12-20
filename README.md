@@ -4,7 +4,7 @@
 
 **A private, offline AI editor for any text field on your Mac.** Select text (or just put the cursor in a message box), press <kbd>⌃⌥R</kbd> and get a clean copy — typos, punctuation and broken sentences fixed, while your casual tone, slang and emoji stay exactly as they were.
 
-*Fair copy* is the clean version you write out after a rough draft. FairCopy does that for every message — inspired by Telegram's AI Editor, but it works in any app and runs entirely on your Mac through [LM Studio](https://lmstudio.ai). No cloud, no account, your text never leaves the machine.
+*Fair copy* is the clean version you write out after a rough draft. FairCopy does that for every message — inspired by Telegram's AI Editor, but it works in any app and runs entirely on your Mac through Apple Intelligence or [LM Studio](https://lmstudio.ai). No cloud, no account, your text never leaves the machine.
 
 [Русская версия](README.ru.md) · **Windows:** the port lives in [`windows/`](windows/README.md) (work in progress).
 
@@ -34,9 +34,10 @@
 ## Requirements
 
 - macOS 26 or later, Apple Silicon (tested on an M4 with 24 GB)
-- [LM Studio](https://lmstudio.ai) with its local server
-- A model — the default is **Gemma 4 12B** (MLX, 4-bit QAT, ~9 GB). Anything OpenAI-compatible works; Qwen 3.5 9B is a lighter alternative.
+- Apple Intelligence or [LM Studio](https://lmstudio.ai) with a local model such as Gemma 4 12B
 - Xcode Command Line Tools (full Xcode is not needed)
+
+FairCopy defaults to Apple Intelligence when available and remembers your selection in the Model menu. Russian support is limited. For Apple Intelligence, skip the `lms` commands and token setup.
 
 ## Download
 
@@ -65,7 +66,7 @@ Then:
 1. **Accessibility.** System Settings → Privacy & Security → Accessibility → enable *FairCopy*. It is needed to read the selected text and paste the result back.
 2. **LM Studio token** (only if your LM Studio server requires authentication): LM Studio → Developer → Server Settings → Manage Tokens → Create Token, then FairCopy menu → *LM Studio Token…*. It is stored in your Keychain.
 
-FairCopy starts the LM Studio server by itself when it isn't running.
+When using local LM Studio, FairCopy starts the server if needed.
 
 ### Code signing
 
@@ -89,7 +90,7 @@ Shortcuts can be changed in Settings → General.
 
 ## How it works
 
-- **Text in, text out.** FairCopy reads the selection through the Accessibility API (falling back to <kbd>⌘C</kbd>), sends it to LM Studio on `127.0.0.1`, and pastes the result with <kbd>⌘V</kbd>, restoring your clipboard afterwards.
+- **Text in, text out.** FairCopy reads the selection through the Accessibility API (falling back to <kbd>⌘C</kbd>), passes it to the selected model, and pastes the result with <kbd>⌘V</kbd>, restoring your clipboard afterwards.
 - **Prompts that keep your voice.** Few-shot examples teach the model to fix only mistakes and leave slang alone. Thinking mode is turned off for speed.
 - **My Voice** doesn't fine-tune anything. FairCopy measures formal habits in code (capitalization, periods, emoji, length), asks the model to describe your wording and tone, keeps only expressions that really recur in your messages, and turns a few of your messages into *neutral → your version* examples by back-translation.
 - All prompts and the built-in styles live in [`shared/`](shared/) as JSON, not in the code, so a port to another OS uses exactly the same wording. `--dump-prompts` prints every assembled prompt to check that a port matches.

@@ -100,7 +100,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             _ = TextBridge.isTrusted(prompt: true)
         }
         Task {
-            try? await LLMClient.shared.ensureServer() // заранее, чтобы первый запрос был быстрее
+            if LLMClient.shared.engine != .apple { try? await LLMClient.shared.ensureServer() }
             prewarmIfEnabled()
         }
     }
@@ -175,6 +175,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func updateModelItems() {
         guard let menu = statusItem?.menu else { return }
+        if LLMClient.shared.engine == .apple {
+            menu.item(withTag: 20)?.title = String(localized: "Модель: Apple Intelligence")
+            menu.item(withTag: 21)?.isEnabled = true
+            menu.item(withTag: 22)?.isEnabled = false
+            return
+        }
+        if !LLMClient.shared.isLMStudio {
+            menu.item(withTag: 20)?.title = LLMClient.shared.useHomePC ? "Модель: домашний ПК · RTX 5070 Ti" : "Модель: внешний сервер"
+            menu.item(withTag: 21)?.isEnabled = true
+            menu.item(withTag: 22)?.isEnabled = false
+            return
+        }
         let title: String
         var canWarm = true, canCool = false
         switch modelState {
@@ -307,7 +319,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         NSApp.activate(ignoringOtherApps: true)
         guard alert.runModal() == .alertFirstButtonReturn else { return }
         let token = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        let status = Keychain.write("lmstudio-token", token)
+        let status = Keychain.write(LLMClient.shared.tokenAccount, token)
         guard status == errSecSuccess else {
             notify(String(localized: "Не удалось сохранить токен в Связку ключей (код \(String(status)))."))
             return
@@ -350,7 +362,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc func pickModel(_ sender: NSMenuItem) {
-        LLMClient.shared.model = sender.representedObject as? String
+        let client = LLMClient.shared
+        if let model = sender.representedObject as? String {
+            if client.engine == .apple { client.engine = .local }
+            client.model = model
+        } else if let engine = sender.representedObject as? LLMClient.Engine {
+            client.engine = engine
+        }
+        NotificationCenter.default.post(name: .fairCopyModelChanged, object: nil)
+        prewarmIfEnabled()
     }
 
     // MARK: menu
@@ -365,18 +385,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.item(withTag: 10)?.title = String(localized: "Редактор для выделенного   \(settings.editorHotKey.display)")
         menu.item(withTag: 11)?.title = String(localized: "Исправить сразу   \(settings.quickHotKey.display)")
         modelMenu.removeAllItems()
-        modelMenu.addItem(withTitle: String(localized: "Загрузка…"), action: nil, keyEquivalent: "")
+        let client = LLMClient.shared
+        let engine = client.engine
+        func add(_ title: String, _ value: Any, selected: Bool) {
+            let item = modelMenu.addItem(withTitle: title, action: #selector(pickModel), keyEquivalent: "")
+            item.target = self
+            item.representedObject = value
+            item.state = selected ? .on : .off
+        }
+        if AppleModel.available && ProcessInfo.processInfo.environment["AIEDITOR_URL"] == nil {
+            add("Apple Intelligence", LLMClient.Engine.apple, selected: engine == .apple)
+        }
+        add("LM Studio · Mac", LLMClient.Engine.local, selected: engine == .local)
+        add(String(localized: "Домашний ПК"), LLMClient.Engine.home, selected: engine == .home)
+        guard engine != .apple else { return }
+        modelMenu.addItem(.separator())
+        let loading = modelMenu.addItem(withTitle: String(localized: "Загрузка…"), action: nil, keyEquivalent: "")
         Task {
-            let models = (try? await LLMClient.shared.listModels()) ?? []
-            let current = try? await LLMClient.shared.resolveModel()
-            modelMenu.removeAllItems()
-            if models.isEmpty { modelMenu.addItem(withTitle: String(localized: "LM Studio не запущен"), action: nil, keyEquivalent: "") }
-            for m in models {
-                let item = modelMenu.addItem(withTitle: m, action: #selector(pickModel), keyEquivalent: "")
-                item.target = self
-                item.representedObject = m
-                item.state = m == current ? .on : .off
-            }
+            let models = (try? await client.listModels()) ?? []
+            let current = try? await client.resolveModel()
+            guard loading.menu === modelMenu, client.engine == engine else { return }
+            if models.isEmpty { loading.title = String(localized: "LM Studio не запущен"); return }
+            modelMenu.removeItem(loading)
+            for m in models { add(m, m, selected: m == current) }
         }
     }
 
@@ -420,7 +451,9 @@ enum CLI {
                     exit(2)
                 }
             case "--translate": mode = .translate; lang = args.removeFirst()
-            case "--model": LLMClient.shared.model = args.removeFirst()
+            case "--model":
+                if LLMClient.shared.engine == .apple { LLMClient.shared.engine = .local }
+                LLMClient.shared.model = args.removeFirst()
             case "--explain": explain = true
             case "--warm", "--cool", "--model-state": modelCommand(a)
             case "--voice": runVoice(path: args.removeFirst(), test: args.joined(separator: " "))
@@ -464,6 +497,10 @@ enum CLI {
             let t0 = Date()
             if cmd == "--warm" { await LLMClient.shared.prewarm() }
             if cmd == "--cool" { await LLMClient.shared.unload() }
+            if LLMClient.shared.engine == .apple {
+                print("Apple Intelligence · управляется macOS")
+                exit(0)
+            }
             let loaded = await LLMClient.shared.loadedModels()
             let list = loaded?.map { "\($0.identifier) [\($0.status ?? "?")]" }.joined(separator: ", ") ?? "LM Studio не отвечает"
             print(String(format: "%@ за %.1f с → в памяти: %@", cmd, Date().timeIntervalSince(t0),
